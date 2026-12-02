@@ -15,8 +15,26 @@ def tem_posicao(lat, lon) -> bool:
     return lat is not None and lon is not None and not (math.isnan(lat) or math.isnan(lon))
 
 
+def tema_escuro() -> bool:
+    try:
+        return st.context.theme.type == "dark"
+    except Exception:  # fora de uma sessão (testes) não há tema
+        return False
+
+
 def novo_mapa(centro=None) -> folium.Map:
-    return folium.Map(location=centro or UBERLANDIA, zoom_start=16 if centro else 12)
+    """Mapa de Uberlândia (OpenStreetMap). No tema escuro, inverte as cores do fundo.
+
+    Os fundos escuros prontos (CARTO, Stadia) passaram a pedir chave; inverter o OSM é grátis.
+    """
+    mapa = folium.Map(location=centro or UBERLANDIA, zoom_start=16 if centro else 12, tiles=None)
+    folium.TileLayer("OpenStreetMap", control=False).add_to(mapa)
+    if tema_escuro():
+        mapa.get_root().header.add_child(folium.Element(
+            "<style>.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}"
+            ".leaflet-container{background:#0F172A}</style>"
+        ))
+    return mapa
 
 
 def escolher_posicao(endereco, lat, lon, chave: str) -> tuple[float, float] | None:

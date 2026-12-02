@@ -75,6 +75,19 @@ def test_fator_tempo_deixa_mais_lento():
     assert lento.rotas[0].visitas[0].chegada_min == 7 * 60 + 15
 
 
+def test_prioridade_km_roda_menos_que_cedo():
+    # 3 paradas juntas: "cedo" espalha entre carros, "km" faz tudo com 1 e roda menos
+    seg, met = matriz_em_linha([10, 11, 12])
+    paradas = [Parada("A"), Parada("B"), Parada("C")]
+    frota = [Veiculo("X"), Veiculo("Y"), Veiculo("Z")]
+    cedo = otimizar(seg, met, frota, paradas, prioridade="cedo", limite_seg=2)
+    km = otimizar(seg, met, frota, paradas, prioridade="km", limite_seg=2)
+    total = lambda r: sum(x.metros for x in r.rotas)  # noqa: E731
+    assert total(km) <= total(cedo)
+    assert max(r.volta_min for r in cedo.rotas) <= max(r.volta_min for r in km.rotas)
+    assert sum(1 for r in km.rotas if r.visitas) == 1
+
+
 if __name__ == "__main__":
     for nome, f in list(globals().items()):
         if nome.startswith("test_"):

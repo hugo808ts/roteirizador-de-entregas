@@ -61,13 +61,16 @@ def otimizar(
     paradas: list[Parada],
     saida_min: int = 7 * 60,
     fator_tempo: float = 1.0,
-    equilibrio: int = 100,
+    prioridade: str = "cedo",
     limite_seg: int = 5,
 ) -> Resultado:
     """`segundos`/`metros`: matriz (1 + len(paradas))², posição 0 = empresa.
 
     `fator_tempo` corrige o tempo sem trânsito do OSRM (ex.: 1.2 = 20% mais lento).
+    `prioridade`: "cedo" equilibra os veículos para o último voltar o quanto antes;
+    "km" minimiza a distância total (pode usar menos veículos e voltar mais tarde).
     """
+    assert prioridade in ("cedo", "km")
     n = len(paradas) + 1
     assert len(segundos) == n and len(metros) == n, "matriz precisa ter empresa + paradas"
     if not veiculos:
@@ -84,10 +87,15 @@ def otimizar(
         return viagem[a][b] + descarga[a]
 
     cb_tempo = routing.RegisterTransitCallback(tempo)
-    routing.SetArcCostEvaluatorOfAllVehicles(cb_tempo)
     routing.AddDimension(cb_tempo, ESPERA_MAX_SEG, DIA_SEG, False, "Tempo")
     dim_tempo = routing.GetDimensionOrDie("Tempo")
-    dim_tempo.SetGlobalSpanCostCoefficient(equilibrio)
+    if prioridade == "cedo":
+        routing.SetArcCostEvaluatorOfAllVehicles(cb_tempo)
+        dim_tempo.SetGlobalSpanCostCoefficient(100)
+    else:
+        distancia = [[int(m) for m in linha] for linha in metros]
+        cb_km = routing.RegisterTransitCallback(lambda i, j: distancia[manager.IndexToNode(i)][manager.IndexToNode(j)])
+        routing.SetArcCostEvaluatorOfAllVehicles(cb_km)
 
     for v in range(len(veiculos)):
         dim_tempo.CumulVar(routing.Start(v)).SetRange(saida_min * 60, saida_min * 60)

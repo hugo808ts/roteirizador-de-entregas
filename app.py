@@ -4,6 +4,8 @@ st.set_page_config(layout="wide")
 
 pagina = st.navigation(
     [
+        st.Page("app_pages/planejar.py", title="Planejar o dia", icon=":material/route:", default=True,
+                help="Escolha dia, veículos e unidades e gere as rotas otimizadas no mapa."),
         st.Page("app_pages/mapa.py", title="Mapa", icon=":material/map:",
                 help="Empresa e unidades ativas no mapa de Uberlândia."),
         st.Page("app_pages/unidades.py", title="Unidades", icon=":material/location_on:",

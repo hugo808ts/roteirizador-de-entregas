@@ -39,22 +39,23 @@ def _osrm(url: str) -> dict:
     return resposta
 
 
-def pontos_do_cadastro(con) -> tuple[list[str], list[tuple[float, float]]] | None:
-    """Empresa primeiro, depois todas as unidades com posição (ativas ou não).
+def pontos_do_cadastro(con) -> tuple[list[int | None], list[str], list[tuple[float, float]]] | None:
+    """(ids, nomes, pontos): empresa primeiro (id None), depois todas as unidades com posição.
 
-    Usa todas para a matriz não mudar quando uma unidade é ativada ou desativada.
+    Usa todas (ativas ou não) para a matriz não mudar quando uma unidade é ativada ou desativada.
     Devolve None se a empresa ainda não tem posição.
     """
     base = db.ler_base(con)
     if not tem_posicao(base["lat"], base["lon"]):
         return None
     unidades = db.ler_unidades(con)
-    nomes, pontos = [base["nome"] or "Empresa"], [(base["lat"], base["lon"])]
+    ids, nomes, pontos = [None], [base["nome"] or "Empresa"], [(base["lat"], base["lon"])]
     for _, u in unidades.iterrows():
         if tem_posicao(u["lat"], u["lon"]):
+            ids.append(int(u["id"]))
             nomes.append(u["nome"])
             pontos.append((u["lat"], u["lon"]))
-    return nomes, pontos
+    return ids, nomes, pontos
 
 
 def matriz_guardada(con, pontos) -> dict | None:

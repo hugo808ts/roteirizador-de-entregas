@@ -32,7 +32,7 @@ if cadastro and len(com_pos):
     if destino != "—":
         u = com_pos[com_pos["nome"] == destino].iloc[0]
         try:
-            caminho = distancias.rota(con, [cadastro[1][0], (u["lat"], u["lon"])])
+            caminho = distancias.rota(con, [cadastro[2][0], (u["lat"], u["lon"])])
         except (OSError, ValueError) as erro:
             st.error(f"Não consegui traçar o caminho: {erro}")
         else:
@@ -44,11 +44,11 @@ st.caption(f"{len(com_pos)} unidades ativas no mapa" + (f" · {faltam} sem posi�
 st_folium(mapa, key="mapa_geral", height=600, use_container_width=True, returned_objects=[])
 
 st.subheader("Distâncias pelas ruas")
-if not cadastro or len(cadastro[1]) < 2:
+if not cadastro or len(cadastro[2]) < 2:
     st.info("Marque a posição da empresa e de pelo menos uma unidade para calcular.")
     st.stop()
 
-nomes, pontos = cadastro
+_, nomes, pontos = cadastro
 guardada = distancias.matriz_guardada(con, pontos)
 if guardada is None:
     st.info(f"Ainda não calculadas para as posições atuais ({len(pontos)} pontos). "
