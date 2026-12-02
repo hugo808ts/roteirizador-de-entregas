@@ -1,11 +1,19 @@
-import folium
 import streamlit as st
-from streamlit_folium import st_folium
 
-UBERLANDIA = (-18.9186, -48.2772)
+st.set_page_config(layout="wide")
 
-st.set_page_config(page_title="Rotas LCP", layout="wide")
-st.title("Rotas de entrega — LCP")
-
-mapa = folium.Map(location=UBERLANDIA, zoom_start=12)
-st_folium(mapa, height=600, use_container_width=True, returned_objects=[])
+pagina = st.navigation(
+    [
+        st.Page("app_pages/mapa.py", title="Mapa", icon=":material/map:",
+                help="Empresa e unidades ativas no mapa de Uberlândia."),
+        st.Page("app_pages/unidades.py", title="Unidades", icon=":material/location_on:",
+                help="Cadastro das unidades: endereço, dias, horários, marmitas e posição no mapa."),
+        st.Page("app_pages/veiculos.py", title="Veículos", icon=":material/local_shipping:",
+                help="Cadastro da frota: capacidade e situação de cada veículo."),
+        st.Page("app_pages/empresa.py", title="Empresa", icon=":material/warehouse:",
+                help="Endereço e posição da empresa, de onde os veículos saem."),
+    ],
+    position="top",
+)
+st.title(pagina.title, icon=pagina.icon)
+pagina.run()
