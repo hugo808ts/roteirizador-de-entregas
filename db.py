@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS unidades (
     marmitas INTEGER, atendimento_min INTEGER,
     ativa INTEGER NOT NULL DEFAULT 1, obs TEXT
 );
+CREATE TABLE IF NOT EXISTS cache_osrm (
+    chave TEXT PRIMARY KEY, dados TEXT NOT NULL
+);
 """
 
 # Frota informada pelo Hugo; capacidade fica em branco até ele preencher.
