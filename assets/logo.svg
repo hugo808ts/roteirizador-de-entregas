@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="48" viewBox="0 0 220 48">
+  <rect x="2" y="4" width="40" height="40" rx="10" fill="#2563EB"/>
+  <path d="M12 34c0-6 6-6 10-10s4-10 10-10" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="12" cy="34" r="4" fill="#fff"/>
+  <circle cx="32" cy="14" r="4" fill="#fff"/>
+  <text x="52" y="31" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#64748B">Rotas Picante</text>
+</svg>

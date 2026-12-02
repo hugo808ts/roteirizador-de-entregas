@@ -6,7 +6,7 @@ gatherUsageStats = false
 toolbarMode = "viewer"
 
 # Tema claro e escuro (modelo dense-dashboard do Streamlit)
-# Compact padding for KPI layouts; settings appearance toggle stays available
+# Fonte maior (16px) para leitura fácil; troca claro/escuro no menu ⋮ > Settings
 
 [theme]
 showWidgetBorder = true
@@ -16,13 +16,13 @@ buttonRadius = "6px"
 font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
 headingFont = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
 codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
-baseFontSize = 14
+baseFontSize = 16
 baseFontWeight = 400
-codeFontSize = "13px"
-headingFontSizes = ["28px", "22px", "18px", "16px", "14px", "12px"]
+codeFontSize = "14px"
+headingFontSizes = ["32px", "24px", "20px", "18px", "16px", "14px"]
 headingFontWeights = [700, 600, 600, 600, 500, 500]
 linkUnderline = false
-paddingTop = "0.5rem"
+paddingTop = "1.5rem"
 paddingBottom = "3rem"
 
 [theme.light]
