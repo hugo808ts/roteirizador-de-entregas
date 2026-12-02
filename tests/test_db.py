@@ -37,6 +37,12 @@ def test_tudo():
 
         db.salvar_base(con, "LCP", "Rua Y", -18.91, -48.28)
         assert db.ler_base(con)["lat"] == -18.91
+
+        db.salvar_modelo(con, "Segunda padrão", {1: [3, 1], 2: [2]})
+        assert db.listar_modelos(con) == ["Segunda padrão"]
+        assert db.ler_modelo(con, "Segunda padrão") == {1: [3, 1], 2: [2]}
+        db.apagar_modelo(con, "Segunda padrão")
+        assert db.ler_modelo(con, "Segunda padrão") is None
         con.close()
 
 

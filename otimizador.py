@@ -144,3 +144,45 @@ def otimizar(
 
     atendidas = {vis.parada for r in rotas for vis in r.visitas}
     return Resultado(rotas, [i for i in range(len(paradas)) if i not in atendidas])
+
+
+def avaliar(
+    segundos: list[list[float]],
+    metros: list[list[float]],
+    veiculos: list[Veiculo],
+    paradas: list[Parada],
+    ordem: list[list[int]],
+    saida_min: int = 7 * 60,
+    fator_tempo: float = 1.0,
+) -> tuple[Resultado, list[str]]:
+    """Calcula horários, km e carga de rotas montadas à mão, sem otimizar.
+
+    `ordem[v]` = índices de `paradas` na ordem do veículo v. Usa as mesmas regras do
+    `otimizar` (espera a unidade abrir) e devolve avisos do que estourou.
+    """
+    rotas, avisos = [], []
+    for v, sequencia in enumerate(ordem):
+        rota = Rota(veiculo=v, saida_min=saida_min)
+        t, anterior, carga = saida_min * 60, 0, 0
+        for p in sequencia:
+            no = p + 1
+            t += int(segundos[anterior][no] * fator_tempo) + (paradas[anterior - 1].descarga_min * 60 if anterior else 0)
+            janela = paradas[p].janela
+            if janela and t < janela[0] * 60:
+                t = janela[0] * 60
+            if janela and t > janela[1] * 60:
+                avisos.append(f"{paradas[p].nome}: chega {t // 3600:02d}:{t // 60 % 60:02d}, depois do horário de recebimento")
+            carga += paradas[p].marmitas or 0
+            rota.visitas.append(Visita(p, t // 60, carga))
+            rota.metros += metros[anterior][no]
+            anterior = no
+        if sequencia:
+            t += int(segundos[anterior][0] * fator_tempo) + paradas[anterior - 1].descarga_min * 60
+            rota.metros += metros[anterior][0]
+        rota.volta_min = t // 60
+        cap = veiculos[v].capacidade
+        if cap is not None and carga > cap:
+            avisos.append(f"{veiculos[v].nome}: {carga} marmitas, passa da capacidade ({cap})")
+        rotas.append(rota)
+    na_rota = {p for seq in ordem for p in seq}
+    return Resultado(rotas, [i for i in range(len(paradas)) if i not in na_rota]), avisos

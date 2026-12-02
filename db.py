@@ -1,8 +1,9 @@
 """Banco SQLite do app: empresa (base), veículos e unidades."""
 
+import json
 import math
 import sqlite3
-from datetime import time
+from datetime import datetime, time
 from pathlib import Path
 
 import pandas as pd
@@ -30,6 +31,9 @@ CREATE TABLE IF NOT EXISTS unidades (
 );
 CREATE TABLE IF NOT EXISTS cache_osrm (
     chave TEXT PRIMARY KEY, dados TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS modelos (
+    nome TEXT PRIMARY KEY, rotas TEXT NOT NULL, salvo_em TEXT NOT NULL
 );
 """
 
@@ -145,3 +149,28 @@ def salvar_unidades(con, df: pd.DataFrame) -> None:
 def salvar_posicao_unidade(con, unidade_id: int, lat: float, lon: float) -> None:
     with con:
         con.execute("UPDATE unidades SET lat = ?, lon = ? WHERE id = ?", (lat, lon, unidade_id))
+
+
+# ---------- modelos de rota ----------
+# rotas: {id do veículo: [ids das unidades na ordem]}
+
+def listar_modelos(con) -> list[str]:
+    return [n for (n,) in con.execute("SELECT nome FROM modelos ORDER BY nome")]
+
+
+def salvar_modelo(con, nome: str, rotas: dict[int, list[int]]) -> None:
+    with con:
+        con.execute(
+            "INSERT OR REPLACE INTO modelos (nome, rotas, salvo_em) VALUES (?, ?, ?)",
+            (nome, json.dumps({str(v): u for v, u in rotas.items()}), datetime.now().isoformat(timespec="minutes")),
+        )
+
+
+def ler_modelo(con, nome: str) -> dict[int, list[int]] | None:
+    linha = con.execute("SELECT rotas FROM modelos WHERE nome = ?", (nome,)).fetchone()
+    return {int(v): u for v, u in json.loads(linha[0]).items()} if linha else None
+
+
+def apagar_modelo(con, nome: str) -> None:
+    with con:
+        con.execute("DELETE FROM modelos WHERE nome = ?", (nome,))

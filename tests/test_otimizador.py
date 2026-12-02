@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from otimizador import Parada, Veiculo, otimizar  # noqa: E402
+from otimizador import Parada, Veiculo, avaliar, otimizar  # noqa: E402
 
 
 def matriz_em_linha(posicoes_km):
@@ -86,6 +86,28 @@ def test_prioridade_km_roda_menos_que_cedo():
     assert total(km) <= total(cedo)
     assert max(r.volta_min for r in cedo.rotas) <= max(r.volta_min for r in km.rotas)
     assert sum(1 for r in km.rotas if r.visitas) == 1
+
+
+def test_avaliar_bate_com_otimizar():
+    seg, met = matriz_em_linha([5, 9, 14])
+    paradas = [Parada("A", marmitas=10, descarga_min=5), Parada("B", marmitas=10, janela=(7 * 60 + 30, 9 * 60)), Parada("C", marmitas=5)]
+    frota = [Veiculo("X", 100), Veiculo("Y", 100)]
+    res = otimizar(seg, met, frota, paradas, limite_seg=2)
+    ordem = [[v.parada for v in r.visitas] for r in res.rotas]
+    aval, avisos = avaliar(seg, met, frota, paradas, ordem)
+    assert not avisos
+    for r1, r2 in zip(res.rotas, aval.rotas):
+        assert [v.chegada_min for v in r1.visitas] == [v.chegada_min for v in r2.visitas]
+        assert r1.metros == r2.metros and r1.volta_min == r2.volta_min
+
+
+def test_avaliar_avisa_capacidade_e_atraso():
+    seg, met = matriz_em_linha([30])
+    paradas = [Parada("Longe", marmitas=80, janela=(7 * 60, 7 * 60 + 10))]
+    res, avisos = avaliar(seg, met, [Veiculo("Fiorino", 50)], paradas, [[0]])
+    assert len(avisos) == 2 and res.rotas[0].visitas[0].chegada_min == 7 * 60 + 30
+    res, avisos = avaliar(seg, met, [Veiculo("A"), Veiculo("B")], paradas, [[], []])
+    assert res.fora == [0] and res.rotas[0].volta_min == 7 * 60
 
 
 if __name__ == "__main__":
