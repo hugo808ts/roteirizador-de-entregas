@@ -8,11 +8,13 @@ from streamlit_folium import st_folium
 import db
 import distancias
 from componentes import novo_mapa
+from mensagem import Entrega, link_whatsapp, mensagem
 from otimizador import Parada, Veiculo, avaliar, otimizar
 
 CORES = ["#2563EB", "#059669", "#DC2626", "#D97706", "#7C3AED", "#0891B2", "#DB2777", "#65A30D"]
 PRIORIDADES = {"Terminar mais cedo": "cedo", "Rodar menos km": "km"}
 NOME_DIA = dict(zip(db.DIAS, ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]))
+SAIDA_PADRAO = {"almoco": time(10, 30), "jantar": time(16, 30)}
 SEM_VEICULO = "— sem carro"
 
 
@@ -21,6 +23,8 @@ def hhmm(minutos: int) -> str:
 
 
 def em_minutos(hora) -> int | None:
+    if isinstance(hora, str) and hora:
+        hora = time.fromisoformat(hora)
     return hora.hour * 60 + hora.minute if isinstance(hora, time) else None
 
 
@@ -28,9 +32,13 @@ def numero(valor, padrao=None):
     return padrao if pd.isna(valor) else int(valor)
 
 
-def usar_plano(rotas: dict[int, list[int]], origem: str) -> None:
-    """Troca o plano mostrado. rotas = {id do veículo: [ids das unidades na ordem]}."""
-    st.session_state.plano = {"rotas": rotas, "origem": origem}
+def usar_plano(rotas: dict[int, list[int]], origem: str, modelo: dict | None = None, motivos=None) -> None:
+    """Troca o plano mostrado. rotas = {id do carro: [ids das unidades na ordem]}.
+
+    É uma cópia: mudar o plano do dia nunca altera a rota padrão salva.
+    """
+    st.session_state.plano = {"rotas": {v: list(u) for v, u in rotas.items()}, "origem": origem,
+                              "modelo": modelo, "motivos": motivos or {}}
     st.session_state.versao_plano = st.session_state.get("versao_plano", 0) + 1  # zera a tabela de ajuste
 
 
@@ -62,69 +70,91 @@ if matriz is None:
 unidades = db.ler_unidades(con).set_index("id")
 veiculos = db.ler_veiculos(con).set_index("id")
 na_matriz = {u: ids.index(u) for u in ids[1:]}  # id da unidade -> posição na matriz
+no_mapa = [i for i in ids[1:] if unidades.loc[i, "ativa"]]
 
 
-def parada(uid: int, descarga_padrao: int) -> Parada:
-    u = unidades.loc[uid]
-    ini, fim = em_minutos(u["janela_inicio"]), em_minutos(u["janela_fim"])
-    return Parada(
-        u["nome"],
-        marmitas=numero(u["marmitas"], 0),
-        descarga_min=numero(u["atendimento_min"], descarga_padrao),
-        janela=(ini or 0, fim or 24 * 60 - 1) if ini is not None or fim is not None else None,
-    )
+def carregar_modelo(nome: str) -> None:
+    """Callback: roda antes de desenhar a tela, por isso pode marcar carros, unidades e horário.
 
-
-def veiculo(vid: int) -> Veiculo:
-    return Veiculo(veiculos.loc[vid, "nome"], numero(veiculos.loc[vid, "capacidade"]))
-
-
-def submatriz(uids: list[int]):
-    sub = [0] + [na_matriz[u] for u in uids]
-    return ([[matriz["segundos"][a][b] for b in sub] for a in sub],
-            [[matriz["metros"][a][b] for b in sub] for a in sub])
+    Abre a própria conexão: o callback roda em outra thread e o SQLite não aceita reusar a da tela.
+    """
+    m = db.ler_modelo(db.conectar(), nome)
+    turno = st.session_state.get("turno", "almoco")
+    if m["saida"]:
+        st.session_state[f"saida_{turno}"] = time.fromisoformat(m["saida"])
+    nas_rotas = {u for us in m["rotas"].values() for u in us}
+    marcar_unidades([u for u in no_mapa if u in nas_rotas], no_mapa)
+    st.session_state.unidades_de = (st.session_state.get("data"), turno)
+    for vid in veiculos.index:
+        st.session_state[f"carro_{vid}"] = bool(m["rotas"].get(vid)) and veiculos.loc[vid, "status"] == "disponível"
+    usar_plano(m["rotas"], f"Rota padrão: {nome}", modelo=m)
 
 
 # ---------- passo 1: quando ----------
-st.subheader("1. Qual dia?", icon=":material/calendar_today:")
+st.subheader("1. Quando?", icon=":material/calendar_today:")
 with st.container(horizontal=True, vertical_alignment="bottom"):
-    dia = st.segmented_control("Dia da entrega", db.DIAS, default=db.DIAS[date.today().weekday()],
-                               format_func=NOME_DIA.get, required=True, key="dia", persist_state="session",
-                               label_visibility="collapsed")
-    saida = st.time_input("Os carros saem às", time(7, 0), step=300, key="saida", persist_state="session", width=160)
+    data = st.date_input("Data", date.today(), format="DD/MM/YYYY", key="data", persist_state="session", width=170)
+    turno = st.segmented_control("Entrega", list(db.TURNOS), format_func=db.TURNOS.get, default="almoco",
+                                 required=True, key="turno", persist_state="session")
+    saida = st.time_input("Os carros saem às", SAIDA_PADRAO[turno], step=300, key=f"saida_{turno}",
+                          persist_state="session", width=160)
+dia = db.DIAS[data.weekday()]
+st.caption(f"{NOME_DIA[dia]}, {data:%d/%m/%Y} · {db.TURNOS[turno]}")
+
+modelos = db.listar_modelos(con)
+sugeridos = [m["nome"] for m in modelos if m["turno"] == turno and dia in m["dias"]]
+with st.container(border=True):
+    if sugeridos:
+        st.markdown(f":material/star: Rota padrão para **{db.TURNOS[turno].lower()} de {NOME_DIA[dia].lower()}**: "
+                    f"**{sugeridos[0]}**")
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        if sugeridos:
+            st.button(f"Usar {sugeridos[0]}", type="primary", icon=":material/folder_open:",
+                      on_click=carregar_modelo, args=(sugeridos[0],))
+        if modelos:
+            outro = st.selectbox("Outra rota salva", [m["nome"] for m in modelos], index=None,
+                                 placeholder="Escolha uma rota salva")
+            st.button("Carregar", icon=":material/folder_open:", disabled=outro is None,
+                      on_click=carregar_modelo, args=(outro,))
+        else:
+            st.caption("Nenhuma rota padrão salva ainda. Monte as rotas abaixo e salve na aba **Salvar rota padrão**.")
 
 # ---------- passo 2: carros ----------
-st.subheader("2. Quais carros saem hoje?", icon=":material/local_shipping:")
+st.subheader("2. Quais carros saem?", icon=":material/local_shipping:")
 frota_ids = []
-with st.grid("auto", min_column_width=190, gap="small"):
+with st.grid("auto", min_column_width=200, gap="small"):
     for vid, v in veiculos.iterrows():
         disponivel = v["status"] == "disponível"
         with st.container(border=True):
             if st.toggle(f"**{v['nome']}**", value=disponivel, key=f"carro_{vid}", persist_state="session",
                          disabled=not disponivel) and disponivel:
                 frota_ids.append(vid)
-            cap = f"{int(v['capacidade'])} marmitas" if pd.notna(v["capacidade"]) else "capacidade não informada"
-            st.caption(f"{v['modelo'] or ''} · {cap}" if disponivel else f":orange-badge[{v['status']}]")
+            limites = [f"até {int(v['max_unidades'])} unidades" if pd.notna(v["max_unidades"]) else "sem limite de unidades"]
+            if pd.notna(v["capacidade"]):
+                limites.append(f"{int(v['capacidade'])} marmitas")
+            st.caption(" · ".join(limites) if disponivel else f":orange-badge[{v['status']}]")
 
 # ---------- passo 3: unidades ----------
-st.subheader("3. Quais unidades recebem hoje?", icon=":material/location_on:")
-no_mapa = [i for i in ids[1:] if unidades.loc[i, "ativa"]]
-do_dia = [i for i in no_mapa if not unidades.loc[i, "dias"] or dia in unidades.loc[i, "dias"]]
-if st.session_state.get("dia_das_unidades") != dia or any(f"unidade_{u}" not in st.session_state for u in no_mapa):
-    marcar_unidades(do_dia, no_mapa)  # dia novo (ou primeira vez): marca as que recebem nesse dia
-    st.session_state.dia_das_unidades = dia
+st.subheader("3. Quais unidades recebem?", icon=":material/location_on:")
+do_turno = [i for i in no_mapa if turno in unidades.loc[i, "turnos"]]
+do_dia = [i for i in do_turno if not unidades.loc[i, "dias"] or dia in unidades.loc[i, "dias"]]
+if st.session_state.get("unidades_de") != (data, turno) or any(f"unidade_{u}" not in st.session_state for u in no_mapa):
+    marcar_unidades(do_dia, no_mapa)  # outro dia/turno (ou primeira vez): marca as que recebem nele
+    st.session_state.unidades_de = (data, turno)
 
 with st.container(horizontal=True, vertical_alignment="center"):
-    st.button("Marcar todas", icon=":material/done_all:", on_click=marcar_unidades, args=(no_mapa, no_mapa))
+    st.button("Marcar todas", icon=":material/done_all:", on_click=marcar_unidades, args=(do_turno, no_mapa))
     st.button("Desmarcar todas", icon=":material/remove_done:", on_click=marcar_unidades, args=([], no_mapa))
     st.button(f"Só as de {NOME_DIA[dia].lower()}", icon=":material/event:", on_click=marcar_unidades,
               args=(do_dia, no_mapa))
 with st.grid("auto", min_column_width=240, gap="small", border=True):
-    for u in no_mapa:
+    for u in do_turno:
         st.checkbox(unidades.loc[u, "nome"], key=f"unidade_{u}", persist_state="session")
 escolhidas = [u for u in no_mapa if st.session_state.get(f"unidade_{u}")]
-st.caption(f"**{len(escolhidas)} de {len(no_mapa)}** unidades marcadas."
-           + (" Unidades sem dias cadastrados aparecem em todos os dias." if any(not unidades.loc[i, "dias"] for i in no_mapa) else ""))
+fora_turno = [u for u in no_mapa if u not in do_turno]
+st.caption(f"**{len(escolhidas)}** unidades marcadas."
+           + (f" Não recebem {db.TURNOS[turno].lower()}: {', '.join(unidades.loc[u, 'nome'] for u in fora_turno)}."
+              if fora_turno else ""))
 
 with st.expander("Opções avançadas", icon=":material/tune:"):
     prioridade = st.segmented_control("O que é mais importante?", list(PRIORIDADES), default="Terminar mais cedo",
@@ -135,26 +165,60 @@ with st.expander("Opções avançadas", icon=":material/tune:"):
         descarga = st.number_input("Minutos de descarga (padrão)", 0, 60, 10, key="descarga", persist_state="session",
                                    help="Usado nas unidades que não têm tempo de descarga cadastrado.")
 
-# ---------- botão principal ----------
-faltando = [t for t, ok in [("marque pelo menos 1 carro", frota_ids), ("marque pelo menos 1 unidade", escolhidas)] if not ok]
-if st.button("Montar as rotas", type="primary", icon=":material/route:", width="stretch", disabled=bool(faltando)):
+janelas = db.janelas_do_dia(con, turno, dia)
+
+
+def parada(uid: int, veiculo_fixo: int | None = None) -> Parada:
+    u = unidades.loc[uid]
+    ini, fim = (em_minutos(h) for h in janelas.get(uid, (None, None)))
+    return Parada(
+        u["nome"],
+        marmitas=numero(u["marmitas"], 0),
+        descarga_min=numero(u["atendimento_min"], descarga),
+        janela=(ini or 0, fim or 24 * 60 - 1) if ini is not None or fim is not None else None,
+        veiculo_fixo=veiculo_fixo,
+    )
+
+
+def veiculo(vid: int) -> Veiculo:
+    v = veiculos.loc[vid]
+    return Veiculo(v["nome"], numero(v["capacidade"]), numero(v["max_unidades"]))
+
+
+def submatriz(uids: list[int]):
+    sub = [0] + [na_matriz[u] for u in uids]
+    return ([[matriz["segundos"][a][b] for b in sub] for a in sub],
+            [[matriz["metros"][a][b] for b in sub] for a in sub])
+
+
+def montar(fixar: dict[int, int] | None = None) -> None:
+    """Otimiza com os carros e unidades marcados. `fixar` = {unidade: carro} que não pode trocar de carro."""
+    fixar = fixar or {}
     seg, met = submatriz(escolhidas)
+    paradas_ = [parada(u, frota_ids.index(fixar[u]) if fixar.get(u) in frota_ids else None) for u in escolhidas]
     with st.spinner("Montando as melhores rotas... (leva uns 5 segundos)"):
-        res = otimizar(seg, met, [veiculo(v) for v in frota_ids], [parada(u, descarga) for u in escolhidas],
+        res = otimizar(seg, met, [veiculo(v) for v in frota_ids], paradas_,
                        saida_min=em_minutos(saida), fator_tempo=fator, prioridade=PRIORIDADES[prioridade])
+    anterior = st.session_state.get("plano") or {}
     usar_plano({frota_ids[r.veiculo]: [escolhidas[v.parada] for v in r.visitas] for r in res.rotas},
-               "Montada pelo sistema")
+               "Recalculada mantendo a rota" if fixar else "Montada pelo sistema",
+               modelo=anterior.get("modelo"), motivos={escolhidas[i]: m for i, m in res.motivos.items()})
+
+
+# ---------- botões principais ----------
+faltando = [t for t, ok in [("marque pelo menos 1 carro", frota_ids), ("marque pelo menos 1 unidade", escolhidas)] if not ok]
+plano = st.session_state.get("plano")
+with st.container(horizontal=True):
+    if st.button("Montar as rotas", type="primary", icon=":material/route:", width="stretch", disabled=bool(faltando),
+                 help="Distribui todas as unidades marcadas entre os carros marcados, do zero."):
+        montar()
+    if plano and st.button("Recalcular mantendo a rota atual", icon=":material/sync:", width="stretch",
+                           disabled=bool(faltando),
+                           help="Cada unidade continua no mesmo carro (só a ordem pode mudar). Unidades de carro "
+                                "que saiu ou sem carro são encaixadas nos outros."):
+        montar(fixar={u: v for v, us in plano["rotas"].items() if v in frota_ids for u in us})
 if faltando:
     st.caption("Para montar as rotas, " + " e ".join(faltando) + ".")
-
-modelos = db.listar_modelos(con)
-if modelos:
-    with st.container(horizontal=True, vertical_alignment="bottom"):
-        modelo = st.selectbox("Ou usar uma rota salva", modelos, index=None, placeholder="Escolha uma rota salva")
-        if st.button("Usar esta rota", icon=":material/folder_open:", disabled=modelo is None):
-            usar_plano(db.ler_modelo(con, modelo), f"Rota salva: {modelo}")
-else:
-    modelo = None
 
 plano = st.session_state.get("plano")
 if not plano:
@@ -169,28 +233,36 @@ for vid, uids in plano["rotas"].items():
         continue
     validas = [u for u in uids if u in na_matriz]
     if len(validas) < len(uids):
-        avisos.append(f"{veiculos.loc[vid, 'nome']}: unidades sem posição ou apagadas foram tiradas da rota.")
+        avisos.append(f"{veiculos.loc[vid, 'nome']}: unidades apagadas ou sem posição foram tiradas da rota.")
+    for u in validas:
+        if not unidades.loc[u, "ativa"]:
+            avisos.append(f"{unidades.loc[u, 'nome']} está desativada no cadastro, mas está na rota.")
+        elif turno not in unidades.loc[u, "turnos"]:
+            avisos.append(f"{unidades.loc[u, 'nome']} não recebe {db.TURNOS[turno].lower()}, mas está na rota.")
+        elif unidades.loc[u, "dias"] and dia not in unidades.loc[u, "dias"]:
+            avisos.append(f"{unidades.loc[u, 'nome']} não recebe às {NOME_DIA[dia].lower()}s, mas está na rota.")
     if validas and vid not in frota_ids:
         status = veiculos.loc[vid, "status"]
         motivo = "não vai sair hoje" if status == "disponível" else f"está em {status}"
         avisos.append(f"O {veiculos.loc[vid, 'nome']} {motivo}, mas tem {len(validas)} entrega{'s' if len(validas) > 1 else ''} "
-                      "nesta rota. Passe para outro carro na aba **Ajustar** ou clique em **Montar as rotas**.")
+                      "nesta rota. Clique em **Recalcular mantendo a rota atual** para passar para os outros carros.")
     rotas[vid] = validas
 frota_plano = list(rotas)
 uids_plano = [u for vid in frota_plano for u in rotas[vid]]
 sobrando = [u for u in escolhidas if u not in uids_plano]  # marcadas hoje, mas sem carro
 uids_todos = uids_plano + sobrando
-paradas = [parada(u, descarga) for u in uids_todos]
+paradas = [parada(u) for u in uids_todos]
 frota = [veiculo(v) for v in frota_plano]
 seg, met = submatriz(uids_todos)
 res, avisos_rota = avaliar(seg, met, frota, paradas,
                            [[uids_todos.index(u) for u in rotas[v]] for v in frota_plano],
                            saida_min=em_minutos(saida), fator_tempo=fator)
-avisos += avisos_rota
 usadas = [r for r in res.rotas if r.visitas]
 
-st.header(f"Rotas de {NOME_DIA[dia].lower()}", icon=":material/assignment:")
-st.caption(plano["origem"])
+st.header(f"Rotas do {db.TURNOS[turno].lower()} — {NOME_DIA[dia].lower()}, {data:%d/%m}", icon=":material/assignment:")
+st.caption(plano["origem"] + (" · as mudanças de hoje não alteram a rota padrão salva" if plano.get("modelo") else ""))
+if plano.get("modelo") and plano["modelo"].get("obs"):
+    st.markdown(f":material/sticky_note_2: {plano['modelo']['obs']}")
 with st.grid(4):
     st.metric("Carros na rua", f"{len(usadas)}", border=True)
     st.metric("Entregas", f"{len(paradas) - len(res.fora)} de {len(paradas)}", border=True)
@@ -198,15 +270,69 @@ with st.grid(4):
     st.metric("Último carro volta", hhmm(max(r.volta_min for r in usadas)) if usadas else "—", border=True)
 
 if res.fora:
-    st.error("Ficaram sem carro: **" + ", ".join(paradas[i].nome for i in res.fora)
-             + "**. Coloque num carro na aba **Ajustar** ou monte as rotas de novo.", title="Atenção")
+    st.error("\n".join(f"- **{paradas[i].nome}**: {plano['motivos'].get(uids_todos[i], 'não está em nenhum carro')}"
+                       for i in res.fora), title=f"{len(res.fora)} unidade(s) sem carro")
+if avisos_rota:
+    st.error("\n".join(f"- {a}" for a in avisos_rota), title="Regras quebradas nesta rota")
 if avisos:
     st.warning("\n".join(f"- {a}" for a in avisos), title="Confira")
 
-aba_mapa, aba_lista, aba_ajuste, aba_salvar = st.tabs([
-    ":material/map: Mapa", ":material/format_list_numbered: Lista de cada carro",
-    ":material/edit: Ajustar", ":material/save: Comparar e salvar",
+
+def uso(r) -> str:
+    """Ex.: '4/5 unidades · 120/300 marmitas', com cor vermelha quando passa do limite."""
+    v = frota[r.veiculo]
+    partes = []
+    n = len(r.visitas)
+    if v.max_paradas is not None:
+        cor = "red" if n > v.max_paradas else "green"
+        partes.append(f":{cor}-badge[{n}/{v.max_paradas} unidades]")
+    else:
+        partes.append(f":gray-badge[{n} unidade{'s' if n != 1 else ''}]")
+    carga = r.visitas[-1].carga if r.visitas else 0
+    if v.capacidade is not None:
+        partes.append(f":{'red' if carga > v.capacidade else 'green'}-badge[{carga}/{v.capacidade} marmitas]")
+    return " ".join(partes)
+
+
+aba_lista, aba_mapa, aba_ajuste, aba_salvar = st.tabs([
+    ":material/send: Rotas e WhatsApp", ":material/map: Mapa",
+    ":material/edit: Ajustar", ":material/save: Salvar rota padrão",
 ])
+
+# ---------- rota de cada carro + WhatsApp ----------
+with aba_lista:
+    with st.grid("auto", min_column_width=440, gap="medium"):
+        for r in usadas:
+            v = frota[r.veiculo]
+            entregas = [
+                Entrega(paradas[x.parada].nome, unidades.loc[uids_todos[x.parada], "endereco"],
+                        *pontos[na_matriz[uids_todos[x.parada]]], x.chegada_min, paradas[x.parada].janela,
+                        x.espera_min, unidades.loc[uids_todos[x.parada], "obs"] or None)
+                for x in r.visitas
+            ]
+            texto = mensagem(db.TURNOS[turno], data, v.nome, r.saida_min, entregas, pontos[0],
+                             (plano.get("modelo") or {}).get("obs"))
+            with st.container(border=True):
+                st.markdown(f"#### :material/local_shipping: {v.nome}")
+                st.markdown(uso(r))
+                st.markdown(f"Sai **{hhmm(r.saida_min)}** · volta **{hhmm(r.volta_min)}** · {r.metros / 1000:.0f} km")
+                st.dataframe(
+                    pd.DataFrame({
+                        "Ordem": range(1, len(r.visitas) + 1),
+                        "Unidade": [e.nome for e in entregas],
+                        "Chega": [hhmm(e.chegada_min) for e in entregas],
+                        "Recebe": [f"{hhmm(e.janela[0])}–{hhmm(e.janela[1])}" if e.janela else "livre" for e in entregas],
+                        "Espera": [f"{e.espera_min} min" if e.espera_min else "" for e in entregas],
+                    }),
+                    hide_index=True,
+                    alt=f"Ordem de entrega do {v.nome}",
+                )
+                with st.container(horizontal=True):
+                    st.link_button("Compartilhar rota", link_whatsapp(texto), type="primary", icon=":material/send:",
+                                   help="Abre o WhatsApp com a mensagem pronta. Escolha o motorista e envie.")
+                    with st.popover("Copiar mensagem", icon=":material/content_copy:"):
+                        st.caption("Clique no ícone de copiar, no canto do quadro.")
+                        st.code(texto, language=None, wrap_lines=True)
 
 # ---------- mapa ----------
 with aba_mapa:
@@ -245,29 +371,6 @@ with aba_mapa:
                "No quadro do canto, desmarque um carro para ver só os outros.")
     st_folium(mapa, key="mapa_plano", height=600, use_container_width=True, returned_objects=[])
 
-# ---------- lista de cada carro ----------
-with aba_lista:
-    with st.grid("auto", min_column_width=420, gap="medium"):
-        for r in usadas:
-            v = frota[r.veiculo]
-            carga = r.visitas[-1].carga
-            with st.container(border=True):
-                st.markdown(f"#### :material/local_shipping: {v.nome}")
-                st.markdown(
-                    f"Sai **{hhmm(r.saida_min)}** · volta **{hhmm(r.volta_min)}** · {r.metros / 1000:.0f} km · "
-                    f"{carga}{f' de {v.capacidade}' if v.capacidade else ''} marmitas"
-                )
-                st.dataframe(
-                    pd.DataFrame({
-                        "Ordem": range(1, len(r.visitas) + 1),
-                        "Unidade": [paradas[x.parada].nome for x in r.visitas],
-                        "Chega": [hhmm(x.chegada_min) for x in r.visitas],
-                        "Marmitas": [paradas[x.parada].marmitas for x in r.visitas],
-                    }),
-                    hide_index=True,
-                    alt=f"Ordem de entrega do {v.nome}",
-                )
-
 # ---------- ajuste manual ----------
 with aba_ajuste:
     st.markdown("Para trocar uma unidade de carro ou mudar a ordem: **clique duas vezes** na célula, "
@@ -289,59 +392,73 @@ with aba_ajuste:
             "Ordem": st.column_config.NumberColumn(min_value=1, step=1, help="Posição na rota do carro (1 = primeira entrega)"),
         },
     )
+    # capacidade usada enquanto monta (antes de aplicar)
+    contagem = ajuste["Carro"].value_counts() if len(ajuste) else pd.Series(dtype=int)
+    selos = []
+    for vid, nome in nome_veiculo.items():
+        n = int(contagem.get(nome, 0))
+        if not n and vid not in frota_ids:
+            continue
+        limite = veiculos.loc[vid, "max_unidades"]
+        if pd.notna(limite):
+            selos.append(f":{'red' if n > limite else 'green'}-badge[{nome} — {n}/{int(limite)} unidades]")
+        else:
+            selos.append(f":gray-badge[{nome} — {n} unidades]")
+    st.markdown(" ".join(selos))
     if st.button("Aplicar mudanças", type="primary", icon=":material/check:"):
         por_nome = {n: vid for vid, n in nome_veiculo.items()}
         novas: dict[int, list[int]] = {}
         for linha in ajuste.sort_values("Ordem", na_position="last", kind="stable").itertuples():
             if linha.Carro != SEM_VEICULO:
                 novas.setdefault(por_nome[linha.Carro], []).append(int(linha.uid))
-        usar_plano(novas, "Ajustada à mão")
+        usar_plano(novas, "Ajustada à mão", modelo=plano.get("modelo"))
         st.rerun()
 
-# ---------- comparar e salvar ----------
+# ---------- salvar e gerenciar rotas padrão ----------
 with aba_salvar:
-    cenarios = st.session_state.setdefault("cenarios", {})
-    st.markdown("**Comparar:** dê um nome a esta rota e guarde. Depois monte outra (ex.: com menos carros) "
-                "e guarde também. As duas aparecem lado a lado.")
-    with st.container(horizontal=True, vertical_alignment="bottom"):
-        nome_cenario = st.text_input("Nome para comparar", placeholder="Ex.: com 4 carros")
-        if st.button("Guardar para comparar", icon=":material/compare_arrows:", disabled=not nome_cenario):
-            cenarios[nome_cenario] = {
-                "rotas": rotas,
-                "Carros": len(usadas),
-                "Entregas": f"{len(paradas) - len(res.fora)} de {len(paradas)}",
-                "Km": round(sum(r.metros for r in usadas) / 1000),
-                "Último volta": hhmm(max(r.volta_min for r in usadas)) if usadas else "—",
-                "Avisos": len(avisos),
-            }
-            st.toast(f"Guardado: {nome_cenario}", icon=":material/check:")
-    if cenarios:
+    modelo_atual = plano.get("modelo")
+    if modelo_atual:
+        st.markdown(f"Esta rota veio da rota padrão **{modelo_atual['nome']}**. O que você mudou hoje "
+                    "**só vale para hoje**. Para gravar as mudanças na rota padrão, clique abaixo.")
+        if st.button(f"Atualizar a rota padrão {modelo_atual['nome']}", icon=":material/published_with_changes:"):
+            db.salvar_modelo(con, modelo_atual["nome"], rotas, turno, modelo_atual["dias"],
+                             saida.strftime("%H:%M"), modelo_atual["obs"])
+            plano["modelo"] = db.ler_modelo(con, modelo_atual["nome"])
+            st.toast(f"Rota padrão {modelo_atual['nome']} atualizada.", icon=":material/check:")
+
+    with st.form("novo_modelo", border=True):
+        st.markdown("**Salvar como nova rota padrão**")
+        nome_modelo = st.text_input("Nome", placeholder=f"Ex.: {db.TURNOS[turno]} — segunda a sexta")
+        dias_modelo = st.pills("Usar nos dias", db.DIAS, selection_mode="multi", default=[dia], format_func=NOME_DIA.get)
+        obs_modelo = st.text_input("Observação para os motoristas (opcional)")
+        st.caption(f"Também guarda: {db.TURNOS[turno].lower()}, saída {saida:%H:%M}, carros e ordem das entregas.")
+        if st.form_submit_button("Salvar rota padrão", type="primary", icon=":material/save:"):
+            if not nome_modelo:
+                st.error("Dê um nome para a rota padrão.")
+            else:
+                db.salvar_modelo(con, nome_modelo, rotas, turno, dias_modelo, saida.strftime("%H:%M"), obs_modelo)
+                st.toast(f"Rota padrão salva: {nome_modelo}", icon=":material/check:")
+                st.rerun()
+
+    if modelos:
+        st.markdown("**Rotas padrão salvas**")
         st.dataframe(
-            pd.DataFrame([{"Nome": n, **{k: v for k, v in c.items() if k != "rotas"}} for n, c in cenarios.items()]),
-            hide_index=True,
-            alt="Comparação das rotas guardadas",
+            pd.DataFrame([{"Nome": m["nome"], "Entrega": db.TURNOS.get(m["turno"], "—"),
+                           "Dias": ", ".join(NOME_DIA[d][:3] for d in m["dias"]) or "—", "Saída": m["saida"] or "—"}
+                          for m in modelos]),
+            hide_index=True, alt="Rotas padrão salvas",
         )
         with st.container(horizontal=True, vertical_alignment="bottom"):
-            abrir = st.selectbox("Voltar para", list(cenarios))
-            if st.button("Abrir", icon=":material/open_in_new:"):
-                usar_plano(cenarios[abrir]["rotas"], f"Comparação: {abrir}")
+            alvo = st.selectbox("Rota padrão", [m["nome"] for m in modelos], key="alvo_modelo")
+            novo_nome = st.text_input("Novo nome", key="novo_nome_modelo")
+            if st.button("Renomear", icon=":material/edit:", disabled=not novo_nome):
+                db.renomear_modelo(con, alvo, novo_nome)
                 st.rerun()
-            if st.button("Limpar comparação", icon=":material/delete:", type="tertiary"):
-                cenarios.clear()
+            if st.button("Duplicar", icon=":material/content_copy:", disabled=not novo_nome):
+                db.duplicar_modelo(con, alvo, novo_nome)
                 st.rerun()
-        st.caption("A comparação some ao fechar o programa. Para guardar de vez, use **Salvar rota** abaixo.")
-
-    st.markdown("**Salvar rota:** guarda esta rota para usar em outros dias (ex.: *Rota padrão segunda*).")
-    with st.container(horizontal=True, vertical_alignment="bottom"):
-        nome_modelo = st.text_input("Nome da rota", placeholder="Ex.: Rota padrão segunda")
-        if st.button("Salvar rota", type="primary", icon=":material/save:", disabled=not nome_modelo):
-            db.salvar_modelo(con, nome_modelo, rotas)
-            st.toast(f"Rota salva: {nome_modelo}", icon=":material/check:")
-            st.rerun()
-    if modelos:
-        with st.container(horizontal=True, vertical_alignment="bottom"):
-            apagar = st.selectbox("Apagar uma rota salva", modelos, index=None, placeholder="Escolha")
-            if st.button("Apagar", icon=":material/delete_forever:", disabled=apagar is None):
-                db.apagar_modelo(con, apagar)
-                st.toast(f"Rota apagada: {apagar}", icon=":material/check:")
+            if st.button("Excluir", icon=":material/delete_forever:"):
+                db.apagar_modelo(con, alvo)
+                st.toast(f"Rota padrão excluída: {alvo}", icon=":material/check:")
                 st.rerun()
+        st.caption("Para **editar** uma rota padrão: carregue-a lá em cima, ajuste e clique em **Atualizar a rota padrão**.")

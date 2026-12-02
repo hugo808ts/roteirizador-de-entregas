@@ -110,6 +110,49 @@ def test_avaliar_avisa_capacidade_e_atraso():
     assert res.fora == [0] and res.rotas[0].volta_min == 7 * 60
 
 
+def test_limite_de_unidades_por_carro():
+    seg, met = matriz_em_linha([5, 6, 7, 8, 9])
+    paradas = [Parada(f"P{i}") for i in range(5)]
+    res = otimizar(seg, met, [Veiculo("HR", max_paradas=3), Veiculo("Fiorino", max_paradas=2)], paradas, limite_seg=2)
+    assert not res.fora
+    assert [len(r.visitas) for r in res.rotas] in ([3, 2], [2, 3]) or max(len(r.visitas) for r in res.rotas) <= 3
+    assert len(res.rotas[1].visitas) <= 2
+
+
+def test_frota_insuficiente_explica_o_motivo():
+    seg, met = matriz_em_linha([5, 6, 7])
+    res = otimizar(seg, met, [Veiculo("Fiorino", max_paradas=2)], [Parada(f"P{i}") for i in range(3)], limite_seg=2)
+    assert len(res.fora) == 1
+    assert "frota insuficiente: 3 unidades para 2 vagas" in res.motivos[res.fora[0]]
+
+
+def test_horario_impossivel_explica_o_motivo():
+    seg, met = matriz_em_linha([20])
+    # sai 10h30, a unidade fica a 20 min e só recebe até 10h00
+    res = otimizar(seg, met, [Veiculo("HR")], [Parada("Fechada", janela=(0, 10 * 60))], saida_min=10 * 60 + 30, limite_seg=1)
+    assert res.fora == [0] and res.motivos[0].startswith("horário impossível: mesmo indo direto, chega 10:50")
+
+
+def test_nao_antes_das_11h30_mesmo_sendo_mais_perto():
+    seg, met = matriz_em_linha([2, 10])
+    # Irusvil é a mais perto, mas só recebe depois das 11h30; saída 10h45
+    paradas = [Parada("Irusvil", janela=(11 * 60 + 30, 14 * 60)), Parada("Outra")]
+    res = otimizar(seg, met, [Veiculo("HR")], paradas, saida_min=10 * 60 + 45, limite_seg=2)
+    chegada = {paradas[v.parada].nome: v.chegada_min for v in res.rotas[0].visitas}
+    assert chegada["Irusvil"] >= 11 * 60 + 30 and not res.fora
+    aval, avisos = avaliar(seg, met, [Veiculo("HR")], paradas, [[0, 1]], saida_min=10 * 60 + 45)
+    assert aval.rotas[0].visitas[0].espera_min == 43 and aval.rotas[0].visitas[0].chegada_min == 11 * 60 + 30
+    assert not avisos  # esperar não quebra regra
+
+
+def test_aviso_manual_mostra_horario_permitido_e_limite():
+    seg, met = matriz_em_linha([30, 31])
+    paradas = [Parada("Longe"), Parada("Fecha cedo", janela=(10 * 60, 11 * 60))]
+    _, avisos = avaliar(seg, met, [Veiculo("Fiorino", max_paradas=1)], paradas, [[0, 1]], saida_min=10 * 60 + 45)
+    assert any("Fecha cedo: chega 11:16, mas só recebe de 10:00 até 11:00" in a for a in avisos), avisos
+    assert any("Fiorino: 2 unidades, passa do limite de 1" in a for a in avisos), avisos
+
+
 if __name__ == "__main__":
     for nome, f in list(globals().items()):
         if nome.startswith("test_"):

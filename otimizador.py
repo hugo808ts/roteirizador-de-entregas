@@ -1,6 +1,6 @@
 """Divide as paradas entre os veículos e escolhe a ordem (VRP com OR-Tools).
 
-Considera: capacidade de cada veículo, horário de recebimento de cada parada,
+Considera: capacidade de cada veículo (marmitas e/ou número de unidades), horário de recebimento de cada parada,
 tempo de descarga, saída e volta à empresa e equilíbrio entre os veículos.
 Paradas impossíveis (não cabem ou fora do horário) ficam de fora e são avisadas.
 
@@ -20,7 +20,8 @@ ESPERA_MAX_SEG = 3 * 3600  # quanto um veículo pode esperar até a unidade abri
 @dataclass
 class Veiculo:
     nome: str
-    capacidade: int | None = None  # None = sem limite
+    capacidade: int | None = None  # marmitas; None = sem limite
+    max_paradas: int | None = None  # unidades por viagem; None = sem limite
 
 
 @dataclass
@@ -37,6 +38,7 @@ class Visita:
     parada: int  # índice em `paradas`
     chegada_min: int  # minutos desde 0h
     carga: int  # marmitas entregues até aqui, somando esta
+    espera_min: int = 0  # minutos parado esperando a unidade abrir
 
 
 @dataclass
@@ -52,6 +54,7 @@ class Rota:
 class Resultado:
     rotas: list[Rota]
     fora: list[int]  # paradas que não couberem
+    motivos: dict[int, str] = field(default_factory=dict)  # parada fora -> por quê
 
 
 def otimizar(
@@ -109,6 +112,11 @@ def otimizar(
     )
     dim_carga = routing.GetDimensionOrDie("Carga")
 
+    cb_uma = routing.RegisterUnaryTransitCallback(lambda i: 0 if manager.IndexToNode(i) == 0 else 1)
+    routing.AddDimensionWithVehicleCapacity(
+        cb_uma, 0, [v.max_paradas if v.max_paradas is not None else n for v in veiculos], True, "Unidades"
+    )
+
     for no, p in enumerate(paradas, start=1):
         idx = manager.NodeToIndex(no)
         if p.janela:
@@ -124,7 +132,8 @@ def otimizar(
 
     solucao = routing.SolveWithParameters(params)
     if solucao is None:
-        return Resultado([], list(range(len(paradas))))
+        fora = list(range(len(paradas)))
+        return Resultado([], fora, motivos(segundos, veiculos, paradas, fora, saida_min, fator_tempo))
 
     rotas = []
     for v in range(len(veiculos)):
@@ -143,7 +152,37 @@ def otimizar(
         rotas.append(rota)
 
     atendidas = {vis.parada for r in rotas for vis in r.visitas}
-    return Resultado(rotas, [i for i in range(len(paradas)) if i not in atendidas])
+    fora = [i for i in range(len(paradas)) if i not in atendidas]
+    return Resultado(rotas, fora, motivos(segundos, veiculos, paradas, fora, saida_min, fator_tempo))
+
+
+def motivos(segundos, veiculos, paradas, fora, saida_min=7 * 60, fator_tempo=1.0) -> dict[int, str]:
+    """Explica em português por que cada parada ficou sem veículo."""
+    if not fora:
+        return {}
+    if not veiculos:
+        return {i: "nenhum carro disponível" for i in fora}
+    vagas = sum(v.max_paradas for v in veiculos) if all(v.max_paradas is not None for v in veiculos) else None
+    maior_carga = None if any(v.capacidade is None for v in veiculos) else max(v.capacidade for v in veiculos)
+    explicacao = {}
+    for i in fora:
+        p = paradas[i]
+        chegada_direta = saida_min + int(segundos[0][i + 1] * fator_tempo) // 60
+        if p.janela and chegada_direta > p.janela[1]:
+            explicacao[i] = (f"horário impossível: mesmo indo direto, chega {_hhmm(chegada_direta)} "
+                             f"e só recebe até {_hhmm(p.janela[1])}")
+        elif maior_carga is not None and (p.marmitas or 0) > maior_carga:
+            explicacao[i] = f"{p.marmitas} marmitas não cabem em nenhum carro (maior: {maior_carga})"
+        elif vagas is not None and len(paradas) > vagas:
+            explicacao[i] = (f"frota insuficiente: {len(paradas)} unidades para {vagas} vagas "
+                             f"nos {len(veiculos)} carros")
+        else:
+            explicacao[i] = "não coube nas rotas sem quebrar capacidade ou horários"
+    return explicacao
+
+
+def _hhmm(minutos: int) -> str:
+    return f"{minutos // 60:02d}:{minutos % 60:02d}"
 
 
 def avaliar(
@@ -158,7 +197,8 @@ def avaliar(
     """Calcula horários, km e carga de rotas montadas à mão, sem otimizar.
 
     `ordem[v]` = índices de `paradas` na ordem do veículo v. Usa as mesmas regras do
-    `otimizar` (espera a unidade abrir) e devolve avisos do que estourou.
+    `otimizar` (espera a unidade abrir, anotado em `Visita.espera_min`). Devolve também os avisos
+    do que estourou: horário, capacidade em marmitas e limite de unidades.
     """
     rotas, avisos = [], []
     for v, sequencia in enumerate(ordem):
@@ -168,12 +208,13 @@ def avaliar(
             no = p + 1
             t += int(segundos[anterior][no] * fator_tempo) + (paradas[anterior - 1].descarga_min * 60 if anterior else 0)
             janela = paradas[p].janela
-            if janela and t < janela[0] * 60:
-                t = janela[0] * 60
+            espera = max(0, janela[0] * 60 - t) if janela else 0
+            t += espera
             if janela and t > janela[1] * 60:
-                avisos.append(f"{paradas[p].nome}: chega {t // 3600:02d}:{t // 60 % 60:02d}, depois do horário de recebimento")
+                avisos.append(f"{paradas[p].nome}: chega {_hhmm(t // 60)}, mas só recebe de "
+                              f"{_hhmm(janela[0])} até {_hhmm(janela[1])}")
             carga += paradas[p].marmitas or 0
-            rota.visitas.append(Visita(p, t // 60, carga))
+            rota.visitas.append(Visita(p, t // 60, carga, espera // 60))
             rota.metros += metros[anterior][no]
             anterior = no
         if sequencia:
@@ -183,6 +224,9 @@ def avaliar(
         cap = veiculos[v].capacidade
         if cap is not None and carga > cap:
             avisos.append(f"{veiculos[v].nome}: {carga} marmitas, passa da capacidade ({cap})")
+        limite = veiculos[v].max_paradas
+        if limite is not None and len(sequencia) > limite:
+            avisos.append(f"{veiculos[v].nome}: {len(sequencia)} unidades, passa do limite de {limite}")
         rotas.append(rota)
     na_rota = {p for seq in ordem for p in seq}
     return Resultado(rotas, [i for i in range(len(paradas)) if i not in na_rota]), avisos

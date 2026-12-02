@@ -2,7 +2,7 @@
 
 import sys
 import tempfile
-from datetime import time
+from datetime import time  # noqa: F401
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
@@ -23,13 +23,13 @@ def test_tudo():
         unidades = db.ler_unidades(con)
         unidades.loc[0] = {
             "id": None, "nome": "UAI Teste", "endereco": "Av. X, 100", "lat": None, "lon": None,
-            "dias": ["sex", "seg"], "janela_inicio": time(7, 30), "janela_fim": None,
+            "dias": ["sex", "seg"], "turnos": ["jantar"],
             "marmitas": 40, "atendimento_min": 10, "ativa": True, "obs": None,
         }
         db.salvar_unidades(con, unidades)
         lida = db.ler_unidades(con).iloc[0]
         assert lida["dias"] == ["seg", "sex"]  # ordem da semana
-        assert lida["janela_inicio"] == time(7, 30) and lida["janela_fim"] is None
+        assert lida["turnos"] == ["jantar"]
         assert lida["ativa"] is True or lida["ativa"] == True  # noqa: E712
 
         db.salvar_posicao_unidade(con, int(lida["id"]), -18.9, -48.27)
@@ -39,8 +39,8 @@ def test_tudo():
         assert db.ler_base(con)["lat"] == -18.91
 
         db.salvar_modelo(con, "Segunda padrão", {1: [3, 1], 2: [2]})
-        assert db.listar_modelos(con) == ["Segunda padrão"]
-        assert db.ler_modelo(con, "Segunda padrão") == {1: [3, 1], 2: [2]}
+        assert [m["nome"] for m in db.listar_modelos(con)] == ["Segunda padrão"]
+        assert db.ler_modelo(con, "Segunda padrão")["rotas"] == {1: [3, 1], 2: [2]}
         db.apagar_modelo(con, "Segunda padrão")
         assert db.ler_modelo(con, "Segunda padrão") is None
         con.close()

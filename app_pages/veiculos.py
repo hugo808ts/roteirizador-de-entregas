@@ -5,8 +5,9 @@ import db
 con = db.conectar()
 st.session_state.setdefault("versao_veiculos", 0)
 
-st.caption("Use a mesma medida de capacidade para todos (ex.: marmitas). "
-           "Veículo em manutenção ou indisponível fica fora do planejamento.")
+st.caption("**Máx. de unidades:** quantas unidades o carro atende numa viagem. "
+           "**Capacidade em marmitas** é opcional (deixe em branco se não usar). "
+           "Carro em manutenção ou indisponível fica fora do planejamento.")
 
 editado = st.data_editor(
     db.ler_veiculos(con),
@@ -19,7 +20,10 @@ editado = st.data_editor(
         "nome": st.column_config.TextColumn("Veículo", required=True),
         "modelo": st.column_config.TextColumn("Modelo"),
         "tipo": st.column_config.TextColumn("Tipo"),
-        "capacidade": st.column_config.NumberColumn("Capacidade (marmitas)", min_value=0, step=1),
+        "max_unidades": st.column_config.NumberColumn("Máx. de unidades", min_value=1, step=1,
+                                                      help="Quantas unidades atende numa viagem. Vazio = sem limite."),
+        "capacidade": st.column_config.NumberColumn("Capacidade (marmitas)", min_value=0, step=1,
+                                                    help="Opcional. Vazio = sem limite."),
         "status": st.column_config.SelectboxColumn("Situação", options=db.STATUS, default="disponível", required=True),
     },
 )
