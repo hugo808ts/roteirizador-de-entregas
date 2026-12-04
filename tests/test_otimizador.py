@@ -153,6 +153,20 @@ def test_aviso_manual_mostra_horario_permitido_e_limite():
     assert any("Fiorino: 2 unidades, passa do limite de 1" in a for a in avisos), avisos
 
 
+def test_cada_carro_sai_no_seu_horario():
+    seg, met = matriz_em_linha([10, 10])
+    # duas unidades iguais; a que só recebe depois das 11h vai no carro que sai 11h
+    paradas = [Parada("Cedo", janela=(10 * 60, 10 * 60 + 30)), Parada("Tarde", janela=(11 * 60, 12 * 60))]
+    frota = [Veiculo("Sai 10h", max_paradas=1), Veiculo("Sai 11h", max_paradas=1)]
+    res = otimizar(seg, met, frota, paradas, saida_min=[10 * 60, 11 * 60], limite_seg=2)
+    assert not res.fora
+    assert res.rotas[0].saida_min == 600 and res.rotas[1].saida_min == 660
+    assert [paradas[v.parada].nome for v in res.rotas[1].visitas] == ["Tarde"]
+    assert res.rotas[1].visitas[0].chegada_min == 11 * 60 + 10
+    aval, avisos = avaliar(seg, met, frota, paradas, [[1], [0]], saida_min=[10 * 60, 11 * 60])
+    assert any("Cedo: chega 11:10" in a for a in avisos), avisos  # trocar os carros quebra o horário
+
+
 if __name__ == "__main__":
     for nome, f in list(globals().items()):
         if nome.startswith("test_"):

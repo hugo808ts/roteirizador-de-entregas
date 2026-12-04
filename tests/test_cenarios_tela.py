@@ -57,13 +57,8 @@ def clicar(at: AppTest, rotulo: str) -> AppTest:
 
 
 def chegadas(at: AppTest) -> dict[str, str]:
-    """Unidade -> horário de chegada, lido das tabelas de cada carro."""
-    out = {}
-    for df in at.dataframe:
-        tabela = df.value
-        if {"Unidade", "Chega"} <= set(tabela.columns):
-            out.update(dict(zip(tabela["Unidade"], tabela["Chega"])))
-    return out
+    """Unidade -> horário de chegada calculado pela tela (o quadro de arrastar não é lido pelo AppTest)."""
+    return dict(at.session_state["chegadas"])
 
 
 def ids_veiculos() -> dict[str, int]:

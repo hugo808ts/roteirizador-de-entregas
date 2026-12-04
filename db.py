@@ -54,6 +54,8 @@ MIGRACOES = [
     ("modelos", "dias", "TEXT"),
     ("modelos", "saida", "TEXT"),
     ("modelos", "obs", "TEXT"),
+    ("veiculos", "saida_almoco", "TEXT"),  # "HH:MM"; vazio = horário geral do turno
+    ("veiculos", "saida_jantar", "TEXT"),
 ]
 
 # Frota informada pelo Hugo; capacidade fica em branco até ele preencher.
@@ -122,14 +124,19 @@ def salvar_base(con, nome, endereco, lat, lon) -> None:
 # ---------- veículos ----------
 
 def ler_veiculos(con) -> pd.DataFrame:
-    return pd.read_sql_query(
-        "SELECT id, nome, modelo, tipo, max_unidades, capacidade, status FROM veiculos ORDER BY id", con
+    df = pd.read_sql_query(
+        "SELECT id, nome, modelo, tipo, max_unidades, capacidade, saida_almoco, saida_jantar, status"
+        " FROM veiculos ORDER BY id", con
     )
+    for col in ["saida_almoco", "saida_jantar"]:
+        df[col] = pd.Series([_para_hora(h) for h in df[col]], index=df.index, dtype=object)
+    return df
 
 
 def salvar_veiculos(con, df: pd.DataFrame) -> None:
     linhas = [
         tuple(_limpo(r.get(c)) for c in ["id", "nome", "modelo", "tipo", "capacidade", "max_unidades"])
+        + tuple(_para_texto(r.get(c)) for c in ["saida_almoco", "saida_jantar"])
         + (r["status"] if not _vazio(r["status"]) else "disponível",)
         for _, r in df.iterrows()
         if not _vazio(r["nome"])
@@ -137,8 +144,8 @@ def salvar_veiculos(con, df: pd.DataFrame) -> None:
     with con:
         con.execute("DELETE FROM veiculos")
         con.executemany(
-            "INSERT INTO veiculos (id, nome, modelo, tipo, capacidade, max_unidades, status)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO veiculos (id, nome, modelo, tipo, capacidade, max_unidades, saida_almoco, saida_jantar,"
+            " status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             linhas,
         )
 
@@ -246,7 +253,10 @@ def listar_modelos(con) -> list[dict]:
 
 
 def salvar_modelo(con, nome: str, rotas: dict[int, list[int]], turno: str | None = None,
-                  dias: list[str] | None = None, saida: str | None = None, obs: str | None = None) -> None:
+                  dias: list[str] | None = None, saida: str | dict | None = None, obs: str | None = None) -> None:
+    """`saida`: um horário para todos ("10:30") ou um por carro ({id do carro: "10:30"})."""
+    if isinstance(saida, dict):
+        saida = json.dumps({str(v): h for v, h in saida.items()})
     with con:
         con.execute(
             "INSERT OR REPLACE INTO modelos (nome, rotas, salvo_em, turno, dias, saida, obs)"
@@ -261,6 +271,8 @@ def ler_modelo(con, nome: str) -> dict | None:
     if not linha:
         return None
     rotas, turno, dias, saida, obs = linha
+    if saida and saida.startswith("{"):
+        saida = {int(v): h for v, h in json.loads(saida).items()}
     return {"nome": nome, "rotas": {int(v): u for v, u in json.loads(rotas).items()}, "turno": turno,
             "dias": dias.split(",") if dias else [], "saida": saida, "obs": obs}
 

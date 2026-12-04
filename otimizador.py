@@ -62,7 +62,7 @@ def otimizar(
     metros: list[list[float]],
     veiculos: list[Veiculo],
     paradas: list[Parada],
-    saida_min: int = 7 * 60,
+    saida_min: int | list[int] = 7 * 60,
     fator_tempo: float = 1.0,
     prioridade: str = "cedo",
     limite_seg: int = 5,
@@ -74,6 +74,7 @@ def otimizar(
     "km" minimiza a distância total (pode usar menos veículos e voltar mais tarde).
     """
     assert prioridade in ("cedo", "km")
+    saidas = _saidas(saida_min, len(veiculos))
     n = len(paradas) + 1
     assert len(segundos) == n and len(metros) == n, "matriz precisa ter empresa + paradas"
     if not veiculos:
@@ -101,7 +102,7 @@ def otimizar(
         routing.SetArcCostEvaluatorOfAllVehicles(cb_km)
 
     for v in range(len(veiculos)):
-        dim_tempo.CumulVar(routing.Start(v)).SetRange(saida_min * 60, saida_min * 60)
+        dim_tempo.CumulVar(routing.Start(v)).SetRange(saidas[v] * 60, saidas[v] * 60)
         routing.AddVariableMinimizedByFinalizer(dim_tempo.CumulVar(routing.End(v)))
 
     demanda = [0] + [p.marmitas or 0 for p in paradas]
@@ -156,10 +157,19 @@ def otimizar(
     return Resultado(rotas, fora, motivos(segundos, veiculos, paradas, fora, saida_min, fator_tempo))
 
 
+def _saidas(saida_min: int | list[int], n: int) -> list[int]:
+    """Um horário para todos ou um por veículo -> lista com um por veículo."""
+    if isinstance(saida_min, int):
+        return [saida_min] * n
+    assert len(saida_min) == n, "precisa de um horário de saída por veículo"
+    return list(saida_min)
+
+
 def motivos(segundos, veiculos, paradas, fora, saida_min=7 * 60, fator_tempo=1.0) -> dict[int, str]:
     """Explica em português por que cada parada ficou sem veículo."""
     if not fora:
         return {}
+    saida_min = min(_saidas(saida_min, len(veiculos))) if veiculos else 0  # o carro que sai mais cedo
     if not veiculos:
         return {i: "nenhum carro disponível" for i in fora}
     vagas = sum(v.max_paradas for v in veiculos) if all(v.max_paradas is not None for v in veiculos) else None
@@ -191,7 +201,7 @@ def avaliar(
     veiculos: list[Veiculo],
     paradas: list[Parada],
     ordem: list[list[int]],
-    saida_min: int = 7 * 60,
+    saida_min: int | list[int] = 7 * 60,
     fator_tempo: float = 1.0,
 ) -> tuple[Resultado, list[str]]:
     """Calcula horários, km e carga de rotas montadas à mão, sem otimizar.
@@ -201,9 +211,10 @@ def avaliar(
     do que estourou: horário, capacidade em marmitas e limite de unidades.
     """
     rotas, avisos = [], []
+    saidas = _saidas(saida_min, len(ordem))
     for v, sequencia in enumerate(ordem):
-        rota = Rota(veiculo=v, saida_min=saida_min)
-        t, anterior, carga = saida_min * 60, 0, 0
+        rota = Rota(veiculo=v, saida_min=saidas[v])
+        t, anterior, carga = saidas[v] * 60, 0, 0
         for p in sequencia:
             no = p + 1
             t += int(segundos[anterior][no] * fator_tempo) + (paradas[anterior - 1].descarga_min * 60 if anterior else 0)
