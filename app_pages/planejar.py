@@ -106,6 +106,12 @@ st.caption(f"{NOME_DIA[dia]}, {data:%d/%m/%Y} · {db.TURNOS[turno]}")
 
 modelos = db.listar_modelos(con)
 sugeridos = [m["nome"] for m in modelos if m["turno"] == turno and dia in m["dias"]]
+# abre a rota padrão do dia sozinha, uma vez por data e turno (carros e unidades ainda não foram desenhados)
+if sugeridos and st.session_state.get("abriu_padrao") != (data, turno):
+    st.session_state.abriu_padrao = (data, turno)
+    atual = st.session_state.get("plano") or {}
+    if not atual or (atual.get("modelo") or {}).get("turno") not in (None, turno) or not atual.get("modelo"):
+        carregar_modelo(sugeridos[0])
 with st.container(border=True):
     if sugeridos:
         st.markdown(f":material/star: Rota padrão para **{db.TURNOS[turno].lower()} de {NOME_DIA[dia].lower()}**: "
@@ -130,11 +136,14 @@ with st.grid("auto", min_column_width=210, gap="small"):
     for vid, v in veiculos.iterrows():
         disponivel = v["status"] == "disponível"
         with st.container(border=True):
-            if st.toggle(f"**{v['nome']}**", value=disponivel, key=f"carro_{vid}", persist_state="session",
+            # valor inicial pelo Session State (a rota padrão também escreve nessas chaves)
+            st.session_state.setdefault(f"carro_{vid}", disponivel)
+            if st.toggle(f"**{v['nome']}**", key=f"carro_{vid}", persist_state="session",
                          disabled=not disponivel) and disponivel:
                 frota_ids.append(vid)
             padrao = v[f"saida_{turno}"] if isinstance(v[f"saida_{turno}"], time) else SAIDA_PADRAO[turno]
-            saida_de[vid] = st.time_input(f"Saída do {v['nome']}", padrao, step=300, key=f"saida_{turno}_{vid}",
+            st.session_state.setdefault(f"saida_{turno}_{vid}", padrao)
+            saida_de[vid] = st.time_input(f"Saída do {v['nome']}", step=300, key=f"saida_{turno}_{vid}",
                                           persist_state="session", disabled=not disponivel,
                                           label_visibility="collapsed")
             limites = [f"até {int(v['max_unidades'])} unidades" if pd.notna(v["max_unidades"]) else "sem limite de unidades"]
@@ -377,6 +386,8 @@ if sobrando:
                     "uso": "", "passou": False,
                     "itens": [{"uid": int(u), "nome": unidades.loc[u, "nome"], "hora": "", "erro": True,
                                "dica": plano["motivos"].get(u, "")} for u in sobrando]})
+# ordem fixa das colunas (a do cadastro de veículos); "Sem carro" no fim
+colunas.sort(key=lambda c: veiculos.index.get_loc(int(c["id"])) if c["id"] != "sem" else len(veiculos))
 mudou = quadro_de_rotas(colunas, key="quadro_rotas")
 if mudou:
     novas = {int(k): v for k, v in mudou.items() if k != "sem"}

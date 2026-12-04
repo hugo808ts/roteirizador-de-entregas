@@ -18,7 +18,7 @@ sys.path.insert(0, str(RAIZ))
 import db  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-LIMITES = {"HR 1": 5, "HR 2": 5, "EFFA": 4, "Fiorino 1": 3, "Fiorino 2": 3}
+LIMITES = {"HR 1": 8, "HR 2": 8, "EFFA": 7, "Fiorino 1": 6, "Fiorino 2": 6}  # 35 vagas
 PAMPULHA = "UAI Pampulha"
 
 
@@ -39,6 +39,9 @@ def preparar(pasta: Path) -> None:
     ]))
     for m in db.listar_modelos(con):
         db.apagar_modelo(con, m["nome"])
+    for _, u in db.ler_unidades(con).iterrows():  # só a Pampulha com horário, para os cenários ficarem previsíveis
+        if u["nome"] != PAMPULHA:
+            db.salvar_horarios(con, int(u["id"]), pd.DataFrame(columns=["turno", "dia", "inicio", "fim"]))
     con.close()
 
 
@@ -105,7 +108,8 @@ def cenario_frota_insuficiente():
     db.salvar_veiculos(con, v)
     at = clicar(app(), "Montar as rotas")
     erro = " ".join(e.value for e in at.error)
-    assert erro.count("frota insuficiente: 10 unidades para 5 vagas") == 5, erro
+    total = len([u for u in db.ler_unidades(con).itertuples() if u.ativa])
+    assert erro.count(f"frota insuficiente: {total} unidades para 5 vagas") == total - 5, erro
     v["max_unidades"] = v["nome"].map(LIMITES)
     db.salvar_veiculos(con, v)
     print("ok 5. frota insuficiente avisada com motivo")
@@ -138,7 +142,9 @@ def cenario_modelo_e_alteracao_temporaria():
 
     # um carro quebrou: tira do dia e recalcula mantendo o resto
     sai = next(v for v, u in rotas_padrao.items() if u)
-    at.toggle(key=f"carro_{sai}").set_value(False).run()
+    for vid in ids_veiculos().values():  # todos os outros carros saem; só o quebrado fica
+        at.toggle(key=f"carro_{vid}").set_value(vid != sai)
+    at.run()
     assert any("Recalcular mantendo" in w.value for w in at.warning)
     clicar(at, "Recalcular mantendo a rota atual")
     novas = at.session_state["plano"]["rotas"]

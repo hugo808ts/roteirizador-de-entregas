@@ -19,7 +19,7 @@ _HTML = """
 _CSS = """
 .quadro { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px;
   font-family: var(--st-font, sans-serif); color: var(--st-text-color); }
-.coluna { flex: 1 0 230px; max-width: 320px; background: var(--st-secondary-background-color);
+.coluna { flex: 1 0 260px; max-width: 340px; background: var(--st-secondary-background-color);
   border: 1px solid var(--st-border-color); border-radius: var(--st-base-radius, 8px); padding: 10px;
   display: flex; flex-direction: column; gap: 6px; }
 .coluna.alvo { outline: 2px dashed var(--st-primary-color); outline-offset: -4px; }
@@ -45,6 +45,9 @@ _CSS = """
 .hora { font-size: .82rem; opacity: .85; }
 .hora.erro { color: var(--st-red-color, #DC2626); opacity: 1; font-weight: 600; }
 .setas { display: flex; flex-direction: column; }
+.mover { flex: 0 0 auto; width: 34px; padding: 2px; font-size: .9rem; cursor: pointer;
+  color: var(--st-text-color); background: var(--st-secondary-background-color);
+  border: 1px solid var(--st-border-color); border-radius: 6px; }
 .setas button { border: none; background: none; color: var(--st-text-color); cursor: pointer;
   font-size: .75rem; line-height: 1; padding: 2px 4px; opacity: .6; }
 .setas button:hover { opacity: 1; color: var(--st-primary-color); }
@@ -93,8 +96,21 @@ export default function (component) {
         <div class="num">${col.id === "sem" ? "?" : i + 1}</div>
         <div class="texto"><div class="unidade">${it.nome}</div>
           <div class="hora ${it.erro ? "erro" : ""}">${it.hora || ""}</div></div>
+        <select class="mover" aria-label="Mover para outro carro" title="Mover para outro carro">
+          <option value="">⇄</option>
+          ${data.colunas.filter((k) => k.id !== col.id).map((k) => `<option value="${k.id}">${k.nome}</option>`).join("")}
+        </select>
         <div class="setas"><button data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="subir">▲</button>
           <button data-d="1" ${i === col.itens.length - 1 ? "disabled" : ""} aria-label="descer">▼</button></div>`
+      const sel = c.querySelector(".mover")
+      sel.onpointerdown = (e) => e.stopPropagation()
+      sel.onchange = () => {
+        const destino = raiz.querySelector(`.coluna[data-id="${sel.value}"] .lista`)
+        if (!destino) return
+        destino.querySelector(".vazio")?.remove()
+        destino.appendChild(c)
+        enviar()
+      }
       c.querySelectorAll("button").forEach((b) => {
         b.onclick = (e) => {
           e.stopPropagation()
@@ -106,7 +122,7 @@ export default function (component) {
       })
       // arrastar com mouse ou dedo (pointer events; o drag nativo não funciona no toque)
       c.onpointerdown = (e) => {
-        if (e.target.closest("button") || e.button > 0) return
+        if (e.target.closest("button, select") || e.button > 0) return
         e.preventDefault()
         try { c.setPointerCapture(e.pointerId) } catch (_) {}
         let moveu = false
