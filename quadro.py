@@ -124,10 +124,11 @@ export default function (component) {
       c.onpointerdown = (e) => {
         if (e.target.closest("button, select") || e.button > 0) return
         e.preventDefault()
-        try { c.setPointerCapture(e.pointerId) } catch (_) {}
+        // Sem setPointerCapture: mover o cartão no DOM durante o arraste cancela a captura e o
+        // navegador "solta" o cartão no 1º movimento. Mover e soltar são ouvidos na janela.
         let moveu = false
         const y0 = e.clientY, x0 = e.clientX
-        c.onpointermove = (ev) => {
+        const mover = (ev) => {
           if (!moveu && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return
           moveu = true
           c.classList.add("arrastando")
@@ -140,21 +141,20 @@ export default function (component) {
             .find((k) => ev.clientY < k.getBoundingClientRect().top + k.offsetHeight / 2)
           depois ? lst.insertBefore(c, depois) : lst.appendChild(c)
         }
-        // o "soltar" pode não chegar ao cartão (captura perdida): escuta também a janela
         let acabou = false
         const fim = () => {
           if (acabou) return
           acabou = true
-          c.onpointermove = c.onpointerup = c.onpointercancel = c.onlostpointercapture = null
+          window.removeEventListener("pointermove", mover, true)
           window.removeEventListener("pointerup", fim, true)
-          window.removeEventListener("mouseup", fim, true)
+          window.removeEventListener("pointercancel", fim, true)
           c.classList.remove("arrastando")
           raiz.querySelectorAll(".coluna").forEach((k) => k.classList.remove("alvo"))
           if (moveu) enviar()
         }
-        c.onpointerup = c.onpointercancel = c.onlostpointercapture = fim
+        window.addEventListener("pointermove", mover, true)
         window.addEventListener("pointerup", fim, true)
-        window.addEventListener("mouseup", fim, true)
+        window.addEventListener("pointercancel", fim, true)
       }
       lista.appendChild(c)
     })
